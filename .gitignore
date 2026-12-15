@@ -1,4 +1,10 @@
 multinex_pkg
+video_outputs/*
+export_sa8255/*
+datasets/*
+orin_lijing_deploy/models/
+orin_lijing_deploy/outputs/
+/outputs/
 
 # ignored folders
 data

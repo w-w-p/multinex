@@ -14,6 +14,10 @@
 **Consider giving our repository a :star: star :star: if you find it useful!**
 </div>
 
+### 车载低光增强 · 2026-12-15
+
+本分支新增 [AVM 选型、运行示例及实测结果](pretrained_weights/avm/README.md) 和 [16 份权重清单](pretrained_weights/avm/checkpoints.csv)。轻量版优先试 KD_v2-C16，丽景相机优先对照 V23-C48 的细纹和 V24-C24 的平坦区域。历史 F_realbank 同时保留 best 与 latest。详见[本次更新](RELEASE_NOTES.md)。
+
 ### News
 - **28.07.2026:** No-reference scripts and improved checkpoints (indicated in filename by `_dagger`) now available! ArXiv paper also updated with the new values (indicated by $^\dagger$). Both Multinex and Multinex-Nano now clearly outperform prior work! 
 - **20.06.2026:** Clarified repository licensing and commercial-use terms. Multinex is source-available for non-commercial research and educational use under PolyForm Noncommercial 1.0.0; commercial use requires separate written permission.

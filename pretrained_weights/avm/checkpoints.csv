@@ -1,0 +1,17 @@
+file,architecture,base_ch,epoch,bn_folded,source
+v2_c16.pth,v2,16,30,0,experiments/multinex_v2_c16_avm/best.pth
+v21_c16.pth,v2,16,16,0,experiments/multinex_v21_c16_avm/best.pth
+v22_kd_c16.pth,v2,16,15,0,experiments/multinex_v22_c16_kd_qat/best_kd.pth
+v22_qat_c16.pth,v2,16,7,1,experiments/multinex_v22_c16_kd_qat/best_kd_qat_folded.pth
+F_realbank_best.pth,v2,16,12,0,experiments/ablation_r5_F_real_noise_bank/best.pth
+F_realbank_latest.pth,v2,16,16,0,experiments/ablation_r5_F_real_noise_bank/latest.pth
+F1_realcurve.pth,v2,16,16,0,experiments/ablation_r6_F1_realcurve/latest.pth
+G1_flat.pth,v2,16,16,0,experiments/ablation_r7_G1_flat/latest.pth
+G1_all.pth,v2,16,16,0,experiments/ablation_r7_G1_all/latest.pth
+F050_FC.pth,v2,16,16,0,experiments/ablation_r10_F050_FC/latest.pth
+KD_v2_c16.pth,v2,16,11,0,experiments/v22b_c16_kd_qat_g1flat_v2/best_kd.pth
+QAT_v2_c16.pth,v2,16,1,1,experiments/v22b_c16_kd_qat_g1flat_v2/best_kd_qat_folded.pth
+v23_c32.pth,v23,32,32,0,experiments/lijing_0lc009b2_v23_c32/best.pth
+v23_c48.pth,v23,48,31,0,experiments/lijing_0lc009b2_v23_c48/best.pth
+v24_c24.pth,v24,24,7,0,experiments/lijing_0lc009b2_v24_c24/best.pth
+v24_c32.pth,v24,32,17,0,experiments/lijing_0lc009b2_v24_c32/best.pth
