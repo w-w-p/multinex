@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multinex · 丽景实时对比</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--bg:#0c1014;--panel:#151a20;--line:#2a313b;--muted:#9ca9b6;--brand:#77ebcc;--fg:#eef3f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:2020px;margin:auto;padding:0 clamp(14px,3vw,60px) 20px}
+header,nav,.bar,.identity,.status,footer,#metrics,.tabs,form{display:flex;align-items:center;gap:10px}
+header,.bar,footer{justify-content:space-between;flex-wrap:wrap}
+header{padding:22px 0;border-bottom:1px solid var(--line)}
+h1{font-size:19px;font-weight:600;margin:0}
+b{letter-spacing:.13em;font-size:15px}
+svg{color:var(--brand)}
+.identity i{height:22px;width:1px;background:var(--line);margin:0 6px}
+.status{color:var(--muted);font-size:13px}
+#state{display:flex;align-items:center;gap:7px;color:#f8cb86}
+#state:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+#state.on{color:var(--brand)}
+#controls{display:grid;grid-template-columns:1.1fr 0.9fr 1.2fr 1.5fr 1.15fr;gap:14px;margin:20px 0}
+label{color:var(--muted);font-size:13px}
+select,button,input{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 13px;cursor:pointer}
+select{display:block;width:100%;margin-top:6px;font-size:14px}
+button:hover,select:hover{border-color:var(--brand)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--brand)}
+button{white-space:nowrap;font-size:13px;padding:7px 13px}
+.tabs{border-radius:8px;background:#161b21;padding:3px;gap:1px;border:1px solid var(--line)}
+.tabs button{background:none;border:none;color:var(--muted);padding:6px 15px}
+.tabs [aria-pressed=true]{background:#294039;color:var(--brand)}
+#pause{color:var(--brand)}
+.bar{gap:10px}
+nav{gap:8px;flex-wrap:wrap}
+#viewer{background:#080a0c;position:relative;aspect-ratio:32/9;margin:14px auto;isolation:isolate;overflow:hidden;border-radius:10px;max-width:100%}
+#viewer.wipe{aspect-ratio:16/9;max-height:73vh}
+#stage{position:absolute;inset:0;margin:auto;width:100%;height:100%;max-width:100%}
+canvas{width:100%;height:100%;display:block}
+.tag{background:#091013da;border:1px solid #ffffff25;border-radius:5px;padding:5px 10px;position:absolute;top:12px;left:12px;font-size:13px;pointer-events:none}
+#right{color:var(--brand);left:auto;right:12px}
+#divider{position:absolute;top:0;bottom:0;width:2px;left:50%;transform:translateX(-50%);background:var(--bg);pointer-events:none}
+#drag{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;opacity:0;cursor:ew-resize;touch-action:none}
+#divider span{display:none}
+.wipe #divider{background:#fff;box-shadow:0 0 4px #0008}
+.wipe #divider span{display:grid;place-items:center;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border-radius:50%;width:36px;height:36px;letter-spacing:2px;color:#fff;background:#172127cc;border:2px solid #fff;font:600 19px monospace}
+#message{position:absolute;inset:0;display:grid;place-items:center;background:#11161b;color:var(--muted);padding:20px;text-align:center}
+[hidden]{display:none!important}
+#metrics{gap:10px 24px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+#metrics strong{font:500 14px ui-monospace,monospace;color:var(--fg);margin-left:6px}
+#note{color:var(--brand);margin:13px 0}
+#note.warm{color:#ffcf84}
+footer{color:var(--muted);font-size:12px;padding:12px 0;border-top:1px solid var(--line)}
+dialog{border:1px solid var(--line);background:var(--panel);padding:25px;border-radius:12px;max-width:min(420px,94vw)}
+dialog::backdrop{background:#080c10e6}
+dialog p{color:var(--muted)}
+input[type=password]{min-width:0;flex:1;background:var(--bg);cursor:text}
+code{word-break:break-all;user-select:all}
+#viewer:fullscreen{border-radius:0;max-height:none;width:100vw;height:100vh;background:#06080b}
+#viewer:fullscreen #stage{height:auto;aspect-ratio:32/9;max-width:min(100vw,355.555vh)}
+#viewer.wipe:fullscreen #stage{aspect-ratio:16/9;max-width:min(100vw,177.777vh)}
+@media(max-width:850px){
+ #controls{grid-template-columns:repeat(6,1fr);gap:9px}
+ label{grid-column:span 2}
+ label:nth-child(n+4){grid-column:span 3}
+ select{font-size:13px;padding:8px}
+ .identity{gap:7px}h1{font-size:16px}
+ .status{font-size:12px}
+ #metrics{gap:6px 14px}
+}
+@media(max-width:640px){
+ header{padding:14px 0}.status small{display:none}
+ #viewer:not(.wipe):not(:fullscreen){aspect-ratio:8/9}
+ #viewer:not(.wipe):not(:fullscreen) #divider{width:100%;height:2px;top:50%;left:0;transform:none}
+ #viewer:not(.wipe):not(:fullscreen) #right{top:calc(50% + 7px);left:7px;right:auto}
+ button,.tabs button{font-size:12px;padding:6px 9px}
+ .tag{font-size:11px;top:7px;left:7px;padding:3px 6px}
+ #right{right:7px}
+ b{font-size:12px}.identity svg{width:21px}
+}
+</style>
+<main>
+<header>
+<div class="identity">
+<svg viewBox="0 0 30 30" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="24" height="24" rx="6"/><path d="M15 3v24M9 11v8M21 9v12"/></svg>
+<b>MULTINEX</b><i></i><h1>丽景实时对比</h1>
+</div>
+<div class="status"><small>ORIN&nbsp; / &nbsp;TRT FP16</small><span id="state">正在连接</span></div>
+</header>
+<div id="controls">
+<label>视频源<select id="source"><option value="live">实时相机</option><option value="night">夜间录像</option><option value="motion">走动与手电</option></select></label>
+<label>相机通道<select id="camera"><option value="0">video0</option><option value="1">video1</option><option value="2">video2</option><option value="3">video3</option></select></label>
+<label>增强模型<select id="model"><option value="D">V26.2 D</option><option value="Sharp">V26.2 Sharp</option></select></label>
+<label>推理分辨率<select id="size"><option value="-640">640 × 360 · 预览</option><option value="">1920 × 1080 · 原尺寸</option></select></label>
+<label>输出处理<select id="direct"><option value="0">自动亮场保护</option><option value="1">网络直出</option></select></label>
+</div>
+<div class="bar">
+<div class="tabs"><button id="pair" aria-pressed="true">并排对比</button><button id="wipe" aria-pressed="false">滑动对比</button></div>
+<nav><button id="pause" disabled>暂停</button><button id="save" disabled>保存同帧</button><button id="full">全屏</button></nav>
+</div>
+<div id="viewer"><div id="stage">
+<canvas id="screen"></canvas>
+<span class="tag">原始单帧</span><span id="right" class="tag">五帧增强</span>
+<div id="divider"><span>‹›</span></div><input aria-label="拖动比较原始和增强画面" id="drag" type="range" min="0" max="1000" value="500" hidden>
+</div><div id="message"><div><p id="notice">等待相机画面…</p><button id="retry" hidden>立即重试</button> <button id="replay" hidden>查看夜间录像</button></div></div></div>
+<div id="metrics">
+<span>输入帧率<strong id="input">—</strong></span>
+<span>对比帧率<strong id="fps">—</strong></span>
+<span>处理耗时<strong id="cost">—</strong></span>
+<span>帧号<strong id="frame">—</strong></span>
+<span>亮度中值<strong id="y">—</strong></span>
+</div>
+<div id="note">左右取自同一时刻，增强使用当前帧和前四帧。</div>
+<footer><span>同一台 Orin 上的浏览器共享通道与模型。所有人停止观看约 8 秒后释放相机。</span><span>画面以 JPEG 预览 · 不自动录像</span></footer>
+</main>
+<dialog id="auth"><h1>连接 Orin 相机</h1><p id="hint">请使用板端生成的完整链接，或输入查看密钥。</p><p><code>ssh nvidia@192.168.2.56 'bash ~/multinex_live/live.sh link'</code></p><form id="login"><input type="password" autocomplete="off" placeholder="查看密钥" aria-label="查看密钥" id="token" required><button>连接</button></form></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),screenEl=$('screen'),ctx=screenEl.getContext('2d',{alpha:false});
+let key=location.hash.slice(1)||sessionStorage.getItem('mx')||'';
+if(location.hash) history.replaceState(null,'',location.pathname);
+let epoch=0,last=0,image=null,blob=null,meta=null,paused=false,split=false,generation=0,pending=null,known=null;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function status(text,on=false){$('state').textContent=text;$('state').classList.toggle('on',on)}
+function cover(text,busy=false){
+  $('message').hidden=!text;$('notice').textContent=text||'';
+  $('retry').hidden=!busy;$('replay').hidden=!busy||!known?.night?.length;
+}
+function reset(text){
+  last=0;meta=blob=null;
+  if(image)image.close();
+  image=null;$('save').disabled=true;$('pause').disabled=true;cover(text);
+  for(const k of ['input','fps','cost','frame','y'])$(k).textContent='—';
+  $('note').textContent='正在获取同一时刻的原图与增强图…';
+  $('note').className='';
+}
+async function request(path,body){
+  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),9000);
+  try{
+    const opts={headers:{Authorization:'Bearer '+key},signal:ac.signal,cache:'no-store'};
+    if(body){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body)}
+    const r=await fetch('/api/'+path,opts);
+    if(r.status===401){key='';sessionStorage.removeItem('mx');$('hint').textContent='查看密钥失效，请使用板端生成的最新链接。';throw Error('需要密钥')}
+    if(r.status===409)throw Error('这组五帧已过期，请继续播放后再暂停。');
+    if(!r.ok)throw Error('暂时无法切换，请稍后再试。');
+    if(r.headers.has('X-Frame'))return {data:JSON.parse(r.headers.get('X-Frame')),file:await r.blob()};
+    return await r.json();
+  } finally {clearTimeout(timeout)}
+}
+function available(){
+  const motion=$('source').value==='motion',night=$('source').value==='night';
+  $('camera').disabled=motion;
+  if(motion)$('camera').value='0';
+  for(const o of $('camera').options){
+    o.disabled=night&&!known.night.includes(+o.value);
+    o.textContent='video'+o.value+(!night&&!motion&&known.holders?.[o.value]?' · 使用中':'');
+  }
+  if(night&&!known.night.includes(+$('camera').value))$('camera').value=String(known.night[0]);
+  $('source').options[1].disabled=!known.night.length;
+  $('source').options[2].disabled=!known.motion;
+  for(const o of $('size').options)o.disabled=!known.models.includes($('model').value+o.value);
+  if(!known.models.includes($('model').value+$('size').value))$('size').value='-640';
+}
+function sync(info){
+  known=info;
+  const c=info.choice;
+  if(epoch!==info.epoch)reset('正在切换画面…');
+  epoch=info.epoch;
+  $('source').value=c.source;$('camera').value=String(c.camera);
+  $('model').value=c.model.split('-')[0];$('size').value=c.model.endsWith('-640')?'-640':'';
+  $('direct').value=c.direct?'1':'0';available();
+}
+function selected(){
+  return {source:$('source').value,camera:+$('camera').value,model:$('model').value+$('size').value,direct:$('direct').value==='1'};
+}
+function switchSource(event){
+  if(!known)return;
+  available();
+  if(paused&&meta&&event&&['model','size','direct'].includes(event.target.id)){
+    renderPaused();return;
+  }
+  pending=selected();
+  generation++;paused=false;$('pause').textContent='暂停';status('正在切换');reset('正在切换画面…');
+}
+function draw(){
+  const vertical=matchMedia('(max-width:640px)').matches&&!document.fullscreenElement&&!split;
+  if(!image)return;
+  const w=image.width/2,h=image.height;
+  const width=split||vertical?w:2*w,height=vertical?2*h:h;
+  if(screenEl.width!==width||screenEl.height!==height){screenEl.width=width;screenEl.height=height}
+  ctx.drawImage(image,0,0,w,h,0,0,w,h);
+  if(split){
+    const x=Math.round(w*Number($('drag').value)/1000);
+    if(x<w)ctx.drawImage(image,w+x,0,w-x,h,x,0,w-x,h);
+  }else ctx.drawImage(image,w,0,w,h,vertical?0:w,vertical?h:0,w,h);
+}
+function mode(isSplit){
+  split=isSplit;
+  $('pair').setAttribute('aria-pressed',String(!split));$('wipe').setAttribute('aria-pressed',String(split));
+  $('viewer').classList.toggle('wipe',split);$('drag').hidden=!split;
+  $('divider').style.left=split?$('drag').value/10+'%':'';
+  draw();
+}
+function show(m){
+  const c=m.choice,model='V26.2 '+c.model.split('-')[0];
+  if(known?.state==='busy'){known.holders={};known.state='playing';available()}
+  status(c.source==='live'?'实时':'回放中',true);
+  $('input').textContent=m.source_fps.toFixed(1)+' fps';
+  $('fps').textContent=m.fps?m.fps.toFixed(1)+' fps':'…';
+  $('cost').textContent=Math.round(m.compute_ms)+' ms';
+  $('frame').textContent=m.frame;$('y').textContent=m.median;
+  $('right').textContent=model+(m.passthrough?' · 保留原图':c.direct?' · 网络直出':' · 五帧增强');
+  $('note').classList.toggle('warm',m.passthrough);
+  $('note').textContent=m.passthrough?'环境较亮，自动保护已保留原图。可切换到「网络直出」或「夜间录像」查看差异。':
+    (c.direct?'网络直出已跳过亮场保护和后处理。':'已启用亮场保护。')+'原图对应增强所用五帧中的最新一帧。'+(c.model.endsWith('-640')?' 预览按 1/3 缩小，检查纹理请切换原尺寸。':'');
+  $('save').disabled=false;$('pause').disabled=false;$('save').textContent='保存同帧';cover('');draw();
+}
+let stillBusy=false;
+async function renderPaused(){
+  generation++;
+  if(stillBusy)return;
+  stillBusy=true;
+  try{
+    while(paused&&meta){
+      const stamp=generation,cfg=selected(),seq=meta.seq;
+      $('save').disabled=true;status('正在处理');cover('用同一组五帧重新处理…');
+      try{
+        const result=await request('still',{...cfg,seq});
+        if(stamp!==generation)continue;
+        if(result.data.seq!==seq)throw Error('帧号不一致，请重新暂停。');
+        const next=await createImageBitmap(result.file);
+        if(stamp!==generation){next.close();continue}
+        image.close();image=next;meta=result.data;blob=result.file;show(meta);
+        $('fps').textContent='—';$('input').textContent='—';
+        $('save').textContent='保存 PNG';
+        $('note').textContent=(meta.passthrough?'亮场已保留原图，可切到「网络直出」。':'')+'已锁定第 '+meta.frame+' 帧和前四帧。可切换模型与分辨率，约 3 分钟内有效。';
+      }catch(e){
+        if(stamp!==generation)continue;
+        sync({...known,choice:meta.choice,epoch});
+        cover('');$('save').disabled=false;$('note').textContent=e.message;
+      }
+      status('已暂停');break;
+    }
+  }finally{stillBusy=false}
+}
+async function run(){
+  while(true){
+    if(!key){
+      status('等待连接');if(!$('auth').open)$('auth').showModal();
+      await sleep(250);continue;
+    }
+    if(paused||document.hidden){await sleep(150);continue}
+    const stamp=generation;
+    try{
+      if(pending||!epoch){
+        const cfg=pending;pending=null;
+        const info=await request(cfg?'select':'info',cfg);
+        if(stamp!==generation)continue;
+        sessionStorage.setItem('mx',key);
+        sync(info);continue;
+      }
+      const result=await request('frame?after='+last+'&epoch='+epoch);
+      if(stamp!==generation||paused||document.hidden)continue;
+      if(!result.file){
+        sync(result);
+        if(result.state==='busy'){
+          if(meta)reset('');
+          status('相机被占用');
+          const all=Object.keys(result.holders||{}).length===4;
+          cover(result.detail+'。'+(all?'四路相机均有程序使用。':'可尝试其他通道。'),true);
+          $('note').className='warm';
+          $('note').textContent='每 3 秒自动重试。相机释放后会恢复实时画面，也可手动切到录像回放。';
+          await sleep(800);
+        }else if(result.state==='error'){
+          status('源不可用');cover('暂时没有画面 · '+result.detail+'，正在重试');await sleep(1100);
+        }else{status('加载中');cover('正在准备模型和连续五帧…');await sleep(100)}
+        continue;
+      }
+      const next=await createImageBitmap(result.file);
+      if(stamp!==generation||paused){next.close();continue}
+      if(image)image.close();
+      image=next;meta=result.data;last=meta.seq;blob=result.file;show(meta);
+    }catch(e){
+      if(stamp!==generation)continue;
+      epoch=0;status('正在重连');reset('连接中断，正在重试…');await sleep(1200);
+    }
+  }
+}
+$('login').onsubmit=e=>{e.preventDefault();key=$('token').value.trim().split('#').pop();$('token').value='';$('auth').close()};
+$('auth').oncancel=e=>e.preventDefault();
+document.querySelectorAll('#controls select').forEach(s=>s.onchange=switchSource);
+$('retry').onclick=()=>switchSource();
+$('replay').onclick=()=>{$('source').value='night';switchSource()};
+$('pair').onclick=()=>mode(false);$('wipe').onclick=()=>mode(true);$('drag').oninput=()=>mode(true);
+$('pause').onclick=()=>{
+  if(paused){switchSource();return}
+  paused=true;$('pause').textContent='继续';renderPaused();
+};
+$('save').onclick=()=>{
+  if(!meta||!blob)return;
+  const c=meta.choice,link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);link.download=['Multinex',c.source,'video'+c.camera,c.model,c.direct?'direct':'auto',meta.frame,Date.now()].join('_')+(blob.type==='image/png'?'.png':'.jpg');
+  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+};
+$('full').hidden=!document.fullscreenEnabled;
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('viewer').requestFullscreen();
+document.addEventListener('fullscreenchange',draw);addEventListener('resize',draw);
+run();
+</script>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multinex · 开灯参考与低光增强</title>
+<style>
+*{box-sizing:border-box}body{background:#0b131d;color:#eff5f8;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;margin:0}
+main{max-width:1136px;margin:auto;padding:24px 24px 40px}header,.line,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:14px}h1{font-size:clamp(20px,3vw,28px);margin:0;font-weight:650}
+small,.note{color:#a8bdca}small{letter-spacing:.15em;color:#65e5c5;font-weight:600}
+select,button{color:inherit;background:#182735;border:1px solid #334556;min-height:40px;padding:7px 12px;border-radius:6px;font:inherit;cursor:pointer}
+button:hover,select:hover,button[aria-pressed=true]{border-color:#65e5c5;color:#65e5c5}
+.line{margin:14px 0}.line label{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+.line select{flex:1;min-width:0;width:100%}#scene{min-width:260px;max-width:100%}
+.left{color:#65e5c5}.right{color:#ffd697}.tools button{font-size:14px;min-height:35px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;isolation:isolate;background:#050607;border-radius:6px;touch-action:pan-y;cursor:ew-resize;user-select:none}
+#stage img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0}
+#top{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}
+#split{position:absolute;left:50%;top:0;bottom:0;width:2px;background:white;box-shadow:0 0 5px #111}
+#split:after{content:'‹  ›';font-size:17px;position:absolute;top:50%;left:50%;border-radius:50%;background:#06131fcc;border:2px solid white;transform:translate(-50%,-50%);text-align:center;width:32px;line-height:32px}
+#stage span{position:absolute;top:10px;padding:4px 9px;background:#05111ddb;border-radius:5px;font-weight:600}
+#lcap{left:10px}#rcap{right:10px}input{width:100%;accent-color:#65e5c5;margin:8px 0 12px}
+.notes{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}.notes div{padding:12px;background:#13202d;border-radius:5px}
+.note{font-size:14px;margin:12px 0}.after{margin-left:auto}#swap{line-height:1;font-size:21px}
+@media(max-width:650px){main{padding:16px 10px}.line,.tools{gap:5px}.line label{display:block}
+select,button{padding:5px 7px;font-size:14px}.line button{align-self:end}#scene{width:100%}.notes{grid-template-columns:1fr}.after{margin:0}.note{font-size:13px}#stage span{font-size:12px}}
+</style>
+<main>
+<header><div><small>MULTINEX &nbsp; / &nbsp; 12 个视角</small><h1>低光增强与开灯参考</h1></div><select id="scene" aria-label="选择场景"></select></header>
+<div class="tools">
+<button data-mode="v24,v25">V24 与 V25</button><button data-mode="v23,v25">V23 与 V25</button><button data-mode="v25,gt">V25 与 GT</button><button data-mode="dark,v25">增强前后</button>
+<button id="zoom" class="after" aria-pressed="false">放大局部 2×</button>
+</div>
+<div class="line"><label><b class="left">左</b><select id="a" aria-label="左侧版本"></select></label><button id="swap" aria-label="交换左右" title="交换左右">⇄</button><label><b class="right">右</b><select id="b" aria-label="右侧版本"></select></label></div>
+<div id="stage">
+<img id="imB" alt="右图" draggable="false">
+<div id="top"><img id="imA" alt="左图" draggable="false"></div>
+<div id="split"></div><span id="lcap" class="left"></span><span id="rcap" class="right"></span>
+</div>
+<input id="mix" type="range" min="0" max="100" value="50" aria-label="比较分界线">
+<div id="hint" class="note"></div>
+<div class="notes"><div id="ma" class="left"></div><div id="mb" class="right"></div></div>
+<p class="note">拖动图片或滑杆查看同一位置。结构相似度和纹理相关性越高，越接近开灯参考。斑块误差越低，平坦区的大块明暗偏差越小。</p>
+<p class="note">全图 960 × 540，所有版本使用同一张已配准的 8 帧暗图。GT 是同机位开灯 64 帧均值，开关灯会改变阴影和反光。V25 在 Orin 上以 TensorRT FP16 运行，其余五版使用本地 PyTorch FP32。仅用于实验室静态比较。</p>
+</main>
+<!--ASSETS-->
+<script>
+const data=__JSON__;
+const $=s=>document.getElementById(s);
+const titles=['办公室 · 百叶窗和椅背','低机位 · 地面和椅轮','实验室 · 工作台和柜门','办公室 · 包装文字','办公室 · 墙面和玻璃','办公室 · 桌面和线缆','低机位 · 桌脚和接缝','低机位 · 反光和线缆','低机位 · 椅轮和显示器','实验室 · 电源和插座','实验室 · 散热片和柜门','实验室 · 工作台侧面'];
+const points=[[145,280],[330,392],[714,225],[115,221],[369,207],[501,318],[506,340],[547,362],[551,331],[500,344],[531,357],[510,293]];
+for(const [i,s] of data.scenes.entries())$('scene').add(new Option(s.id+'    '+titles[i],s.id));
+for(const k of ['a','b'])for(const [val,title] of Object.entries(data.labels))$(k).add(new Option(title,val));
+let zoom=false;
+function split(value){
+  const v=Math.max(0,Math.min(100,value));
+  $('mix').value=v;
+  $('top').style.clipPath='inset(0 '+(100-v)+'% 0 0)';
+  $('split').style.left=v+'%';
+  $('lcap').hidden=v<19;
+  $('rcap').hidden=v>81;
+}
+function stats(id,tag){
+  if(tag==='dark')return '关灯 · 连续 8 帧平均';
+  if(tag==='gt')return 'GT · 同机位开灯实拍，64 帧平均';
+  const r=data.stats[id+'-'+tag];
+  return '结构相似度 '+r[0].toFixed(3)+'　纹理相关性 '+r[1].toFixed(3)+'　斑块误差 '+r[2].toFixed(2);
+}
+function render(){
+  const id=$('scene').value, a=$('a').value, b=$('b').value;
+  const [x,y]=points[Number(id)-1];
+  const offset=(n,w)=>-Math.min(100,Math.max(0,n/w*200-50));
+  const transform=zoom?'translate('+offset(x,960)+'%,'+offset(y,540)+'%) scale(2)':'none';
+  for(const [side,tag] of [['A',a],['B',b]]){
+    const img=$('im'+side), name=id+'-'+tag;
+    if(img.dataset.frame!==name){
+      img.src='data:image/webp;base64,'+$('asset-'+name).textContent;
+      img.dataset.frame=name;
+    }
+    img.alt=data.labels[tag];
+    img.style.transform=transform;
+    $('m'+side.toLowerCase()).textContent=stats(id,tag);
+  }
+  $('lcap').textContent=data.labels[a]; $('rcap').textContent=data.labels[b];
+  $('hint').textContent=data.scenes[Number(id)-1].pid+'　·　'+(zoom?'局部放大 2×':'全图');
+  $('zoom').textContent=zoom?'返回全图':'放大局部 2×';
+  $('zoom').setAttribute('aria-pressed',String(zoom));
+  for(const btn of document.querySelectorAll('[data-mode]'))btn.setAttribute('aria-pressed',String(btn.dataset.mode===a+','+b));
+}
+function pair(a,b){$('a').value=a;$('b').value=b;split(50);render()}
+for(const btn of document.querySelectorAll('[data-mode]'))btn.onclick=()=>pair(...btn.dataset.mode.split(','));
+for(const k of ['scene','a','b'])$(k).onchange=()=>{split(50);render()};
+$('swap').onclick=()=>pair($('b').value,$('a').value);
+$('zoom').onclick=()=>{zoom=!zoom;render()};
+$('mix').oninput=e=>split(+e.target.value);
+function drag(e){const box=$('stage').getBoundingClientRect();split((e.clientX-box.left)*100/box.width)}
+$('stage').onpointerdown=e=>{$('stage').setPointerCapture(e.pointerId);drag(e)};
+$('stage').onpointermove=e=>{if($('stage').hasPointerCapture(e.pointerId))drag(e)};
+pair('v25','gt');
+</script></html>

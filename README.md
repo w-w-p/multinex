@@ -14,7 +14,21 @@
 **Consider giving our repository a :star: star :star: if you find it useful!**
 </div>
 
-### 车载低光增强 · 2026-12-15
+### 车载低光增强 · 本机工作区
+
+[原版 Multinex 与丽景 V26.2 D 对比](video_outputs/original_vs_lijing_d_20261223/index.html) · [按场景查找图片和视频](video_outputs/README.md) · [13 组实拍局部对比](docs/multinex_review_20261223/index.html) · [模块迁移评审](docs/multinex_review_20261223/README.md)
+
+| 场景 | 常用权重 | 实拍与部署 |
+|---|---|---|
+| SA8295P 车机，环视单帧实时 | [MobileIE V1-V262Color Turbo](pretrained_weights/sa8295_mobileie/mobileie_v1_v262color_turbo_slim.pth) · [HQ 原版](pretrained_weights/sa8295_mobileie/mobileie_v1_v262color_slim.pth) | [架构与蒸馏](tools/mobileie_6ch_v1_opt/) · [车端一键部署](tools/mobileie_6ch_v1_opt/deploy_v1_v262color_sa8295.sh) |
+| ET 环视，单帧 | [Multinex KD-v2 C16](pretrained_weights/avm/KD_v2_c16.pth) | [ET 174412 四路对比](video_outputs/et_174412_multinex/index.html) |
+| Orin 丽景，连续五帧 | [V26.2 D](experiments/v262_lijing/D/best.pt) · [V26.2 Sharp](experiments/v262_lijing/Sharp/best.pt) | [丽景画质对比](video_outputs/v262_lijing/index.html) · [实机说明](orin_lijing_deploy/live/README.md) |
+
+ET 历史评测、报表、QNX 对比、导出和消融脚本集中在 [tools/avm](tools/avm/)，脚本名保持不变。原来从根目录调用这些脚本的命令需要加上 `tools/avm/` 前缀。旧消融和 KD 训练日志见 [experiments/logs](experiments/logs/)。训练入口、共享模块、权重和数据集沿用原路径。
+
+评测输出、训练记录及部分报告只在本机工作区保存。仅克隆 Git 仓库时，可以从下方权重清单开始。
+
+### 车载权重发布记录 · 2026-12-15
 
 本分支新增 [AVM 选型、运行示例及实测结果](pretrained_weights/avm/README.md) 和 [16 份权重清单](pretrained_weights/avm/checkpoints.csv)。轻量版优先试 KD_v2-C16，丽景相机优先对照 V23-C48 的细纹和 V24-C24 的平坦区域。历史 F_realbank 同时保留 best 与 latest。详见[本次更新](RELEASE_NOTES.md)。
 

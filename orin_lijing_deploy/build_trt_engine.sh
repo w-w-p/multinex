@@ -21,8 +21,11 @@ echo "[Build] TRTEXEC: $TRTEXEC"
   --onnx="$ONNX_PATH" \
   --saveEngine="$ENGINE_PATH" \
   --fp16 \
-  --warmUp=500 \
-  --iterations=100 \
-  --avgRuns=50
+  --memPoolSize=workspace:512M \
+  --tacticSources=-JIT_CONVOLUTIONS,-EDGE_MASK_CONVOLUTIONS \
+  --minTiming=1 \
+  --avgTiming=1 \
+  --timingCacheFile=/tmp/trt_lijing_v25.cache \
+  --buildOnly
 
 echo "[Done] TensorRT FP16 engine ready: $ENGINE_PATH"

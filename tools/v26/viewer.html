@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multinex V26 · 原生画面对比</title>
+<style>
+*{box-sizing:border-box}body{background:#10171e;color:#e4edf4;font:16px system-ui,sans-serif;margin:0 auto;padding:22px;max-width:1964px}
+h1{font-size:24px;margin:0 0 8px}small,p{color:#afc0ce;font-size:14px}a{color:#8ceacd}
+nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:18px 0}
+select,button{font:inherit;border:1px solid #475865;background:#1d2c39;color:white;border-radius:6px;padding:7px;max-width:100%}
+button{cursor:pointer}button:hover{background:#335264}#wrap{overflow:auto}#pair{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;cursor:ew-resize;touch-action:pan-y;--cut:50%}
+#pair img{position:absolute;width:100%;height:100%;pointer-events:none;user-select:none}
+#left{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#line{position:absolute;top:0;bottom:0;background:white;width:2px;left:var(--cut);box-shadow:0 0 2px black}
+input{width:100%;accent-color:#85e8c5}#pair.full{width:1920px;height:1080px;cursor:default}#links{line-height:2}b{color:#85e8c5}
+</style>
+<h1>Multinex V26 · 原生画面对比</h1>
+<small>Orin 实测 · 原始输入是单帧 YUYV 转 RGB。V25 和 V26 默认使用五帧。静态开灯参考取 16 帧平均并对齐。</small>
+<nav><select id="scene" aria-label="场景"></select><label>左 <select id="a"></select></label><button id="swap">互换</button>
+<label>右 <select id="b"></select></label><button id="zoom">原生 1∶1</button><a href="movement.mp4">查看走动视频</a></nav>
+<div id="wrap"><div id="pair"><img id="right" alt="右侧画面"><img id="left" alt="左侧画面"><div id="line"></div></div></div>
+<input type="range" min="0" max="100" value="50" step=".1" id="cut" aria-label="分隔线">
+<p>拖动分隔线或下方滑块对比。原生模式可滚动检查细节。点下方链接打开对应的原图。</p>
+<div id="links"></div>
+<p>V26 HQ 在暗场使用 V25 辅助校正大范围明暗，并按输入纹理补充线条。动态样本没有开灯真值。开灯样本检查亮场保护。</p>
+<script>
+const views=/*DATA*/, names=/*LABELS*/, $=id=>document.getElementById(id);
+const scene=$('scene'), a=$('a'), b=$('b'), pair=$('pair'), cut=$('cut');
+views.forEach((v,i)=>scene.add(new Option(v.title,i)));
+function path(k){return views[scene.selectedIndex].key+'/'+k+'.png'}
+function refresh(){$('left').src=path(a.value);$('right').src=path(b.value)}
+function change(){
+ const keys=views[scene.selectedIndex].cols;
+ $('links').replaceChildren();
+ for(const m of [a,b]){
+  const old=m.value;m.replaceChildren();
+  for(const k of keys)m.add(new Option(names[k],k));
+  m.value=keys.includes(old)?old:(m===a?'v25':keys.includes('hq')?'hq':'v26');
+ }
+ for(const k of keys){const link=document.createElement('a');link.href=path(k);link.textContent=names[k];link.target='_blank';$('links').append(link,'　　 ')}
+ refresh()
+}
+scene.onchange=change;a.onchange=b.onchange=refresh;
+$('swap').onclick=()=>{const k=a.value;a.value=b.value;b.value=k;refresh()};
+$('zoom').onclick=()=>{$('zoom').textContent=pair.classList.toggle('full')?'适应窗口':'原生 1∶1'};
+cut.oninput=()=>pair.style.setProperty('--cut',cut.value+'%');
+function slide(e){const r=pair.getBoundingClientRect();cut.value=(e.clientX-r.left)/r.width*100;cut.oninput()}
+pair.onpointerdown=e=>{if(pair.classList.contains('full'))return;pair.setPointerCapture(e.pointerId);slide(e)};
+pair.onpointermove=e=>{if(pair.hasPointerCapture(e.pointerId))slide(e)};change();
+</script></html>

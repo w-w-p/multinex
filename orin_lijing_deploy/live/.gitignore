@@ -1,0 +1,8 @@
+.key
+.paused-stream
+models/
+*.so
+*.log
+*.png
+__pycache__/
+capture_lijing_avm.py

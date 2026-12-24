@@ -4,7 +4,9 @@ export_sa8255/*
 datasets/*
 orin_lijing_deploy/models/
 orin_lijing_deploy/outputs/
-/outputs/
+/video_outputs/
+/docs
+tools/et_avm_capture/et_avm_uyvy_capture
 
 # ignored folders
 data

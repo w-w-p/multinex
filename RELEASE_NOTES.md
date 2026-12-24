@@ -1,5 +1,13 @@
 # Release Notes
 
+## 2026-12-24 · SA8295P 车机消绿保真低光增强模型（MobileIE V1-V262Color & Turbo）与多代实验归档
+
+- **SA8295P 车端消绿光与高帧率模型**　新增 `MobileIE-6Ch V1-V262Color`（重参数化折叠后 `151,739` 参数、`0` 个 `BN`）与面向高通 `QNN GPU / HTP V68` 算子融合蒸馏的极速版 `MobileIE-6Ch V1-V262Color-Turbo`（`174,424` 参数、`0` 个 `BN`、编译后仅 `107` 个 QNN 节点）。在 ET 环视 `session_20261222_174412` 全量 96 帧盲测中压平充电桩漫射绿光（`abs_green = 1.88~2.05 DN`），保留蓝色车牌、暖色墙面、物理绿色指示灯及白天绿牌直出，同时避免单帧高频噪点放大（`y_hf = 2.35~3.74 DN`）。
+- **车机实测帧率与前处理修复**　在 `SA8295P` 车机（`1920×1536 -> 960×768` 全分辨率并排实时对比）上，`QNN GPU` 单帧推理耗时由 `553.5 ms`（`1.0 FPS`）降至 `80.7 ms`（约 `11.0~11.7 FPS`）；配合 `-O3` 4 线程 `BT.601 Full-Range` 图像转换、UI 三缓冲零拷贝及左侧 `1920×1536` 原生分辨率直出解耦，彻底修复暗部 `y - 16` 黑洞截断与切模型原图变糊问题。
+- **工程整理与多代脚本归档**　整理 `tools/avm`、`tools/mobileie_6ch*`、`tools/v25_lab`、`tools/v26*`、`orin_lijing_deploy` 等评测、消融、蒸馏与车端一键编译部署脚本。
+
+[SA8295P 权重说明](pretrained_weights/sa8295_mobileie/README.md) · [车端部署脚本](tools/mobileie_6ch_v1_opt/deploy_v1_v262color_sa8295.sh)
+
 ## 2026-12-15 · 车载低光增强模型归档
 
 本次整理本分支已训练的车载模型，保留原有 Multinex 和 Nano 权重、版本号及许可文件。

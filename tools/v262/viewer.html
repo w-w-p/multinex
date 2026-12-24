@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multinex · SID 五帧对照</title>
+<style>
+*{box-sizing:border-box}
+body{color:#ebf4fb;background:#101923;font:15px/1.6 system-ui,sans-serif;margin:auto;max-width:1700px;padding:18px 3vw}
+header,.inputs,.links{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+header{justify-content:space-between}
+h1{font-size:clamp(20px,3vw,30px);margin:4px 0}
+a{color:#79dfd8;text-decoration:underline;text-underline-offset:4px}
+.inputs{padding:10px 0 4px}
+select,button{font:inherit;border:1px solid #455963;border-radius:6px;color:white;background:#20303c;padding:7px;cursor:pointer}
+button:hover{background:#425865}
+#window{max-height:69vh;overflow:auto;overscroll-behavior:contain;background:#061019;border-radius:7px}
+#view{position:relative;width:100%;aspect-ratio:2128/1424;--cut:50%}
+img{display:block;position:absolute;width:100%;height:100%;top:0;left:0}
+#leftImg{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#bar{position:absolute;inset:0 auto 0 var(--cut);border-right:1px solid white;filter:drop-shadow(0 0 2px #000)}
+#cut{width:100%;accent-color:#70d2c1;margin:13px 0 6px;cursor:ew-resize}
+p{color:#b6c7d2;margin:8px 0}
+#stats{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin:8px 0 10px;font-size:14px;font-variant-numeric:tabular-nums}
+#stats a:first-child{color:#ffcf8a}
+#stats a:last-child{color:#67e6ca}
+</style>
+<header><h1>五帧低光增强 · SID Sony</h1>
+<nav class="links"><a href="texture.png">细节</a><a href="lights.png">灯光</a><a href="hard.png">失败案例</a><a href="motion.png">模拟错位</a><a href="orin.png">Orin</a></nav></header>
+<div class="inputs">
+<label>场景 <select id="scene"></select></label>
+<label>左侧 <select id="l"></select></label>
+<label>右侧 <select id="r"></select></label>
+<button id="swap">左右交换</button>
+<button id="native">1:1 局部</button><button id="fit">适应窗口</button>
+</div>
+<p>拖动滑杆比较同一位置，点击下方模型名打开整图。灯箱区域的长曝光存在饱和偏色。</p>
+<div id="stats"><a id="leftLink" target="_blank"></a><a id="rightLink" target="_blank"></a></div>
+<input id="cut" type="range" min="0" max="100" value="50" step="0.2" aria-label="左右分界">
+<div id="window"><div id="view"><img id="rightImg" alt="右图"><img id="leftImg" alt="左图"><div id="bar"></div></div></div>
+<p id="message" role="status"></p>
+<p>分辨率 2128 × 1424，每个像素来自一个 RGGB 单元。输入为第 5 张短曝光直接显色预览。1:1 模式可滚动查看，手机浏览器可双指缩放。</p>
+<script>
+const data=/*DATA*/null
+const $=id=>document.getElementById(id)
+for(const [id,entries] of [['scene',data.scenes],['l',data.tags],['r',data.tags]]){
+  for(const [k,v] of Object.entries(entries)) $(id).add(new Option(id==='scene'? k+'  '+v[0]:v,k))
+}
+$('scene').value='10101'
+$('l').value='v261'
+$('r').value='D'
+let native=false
+const win=$('window'),view=$('view')
+function split(){view.style.setProperty('--cut',$('cut').value+'%')}
+function center(){
+  const [,x,y]=data.scenes[$('scene').value]
+  view.style.width=native?'2128px':Math.min(win.clientWidth, Math.floor(innerHeight*.68*2128/1424))+'px'
+  view.style.margin='0 auto'
+  win.scrollLeft=native?x-win.clientWidth/2:0
+  win.scrollTop=native?y-win.clientHeight/2:0
+  $('cut').value=native?100*x/2128:50
+  split()
+}
+function update(){
+ const s=$('scene').value
+ $('message').textContent=''
+ for(const [side,id] of [['left','l'],['right','r']]){
+  const k=$(id).value,url='full/'+s+'/'+k+'.png',a=$(side+'Link'),img=$(side+'Img'),v=data.table[s][k]
+  a.href=url
+  a.textContent=(side==='left'?'左   ':'右   ')+data.tags[k]+(v?'   ·   '+v[0].toFixed(2)+' dB   ·   SSIM '+v[1].toFixed(3)+'   ·   细纹 '+v[2].toFixed(3):'')
+  img.onerror=()=>{$('message').textContent='请用浏览器打开相册，并保留同级 full 目录。'}
+  img.src=url
+ }
+}
+$('cut').oninput=split
+$('scene').onchange=()=>{update();center()}
+$('l').onchange=$('r').onchange=update
+$('swap').onclick=()=>{const t=$('l').value;$('l').value=$('r').value;$('r').value=t;update()}
+$('native').onclick=()=>{native=true;center()}
+$('fit').onclick=()=>{native=false;center()}
+window.addEventListener('resize',center)
+update()
+center()
+</script>
+</html>
