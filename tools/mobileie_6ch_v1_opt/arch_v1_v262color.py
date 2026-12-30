@@ -57,8 +57,17 @@ def lin_ramp(v: torch.Tensor) -> torch.Tensor:
     return torch.clamp(v, 0.0, 1.0)
 
 
-def trusted_luma_preserving_pre_wb(x: torch.Tensor):
-    """Edge-safe spatially-resolved multiplicative green-illuminant pre-WB (QNN GPU/HTP fast-path)."""
+def trusted_luma_preserving_pre_wb(x: torch.Tensor, ev_plate_guard: bool = False):
+    """Edge-safe spatially-resolved multiplicative green-illuminant pre-WB (QNN GPU/HTP fast-path).
+
+    When `ev_plate_guard=True`:
+      - Gates spatial green-envelope WB by a global/strong-cyan floodlight detector so normal warm/neutral
+        scenes containing large close-up or distant mint-green CN NEV license plates (e.g. `rear #21`,
+        global `G/R ~ 1.11`, `R >= B`) are NOT falsely treated as 515 nm green charger floodlights;
+      - Preserves 100% of green-floodlight suppression when the scene actually has ambient green illumination
+        (`global G/R > 1.28`) or a strong localized 515 nm cyan-green spot (`G > 1.55*R + 4 DN` and `B > R`);
+      - Additionally exempts localized mint-green (`R >= B - 2.5 DN`) high-contrast plate pixels from WB.
+    """
     r0, g0, b0 = x[:, 0:1], x[:, 1:2], x[:, 2:3]
     y0 = 0.299 * r0 + 0.587 * g0 + 0.114 * b0
 
@@ -85,7 +94,22 @@ def trusted_luma_preserving_pre_wb(x: torch.Tensor):
     m0 = F.adaptive_avg_pool2d(torch.clamp(y_h16, 0.0, 0.65), 1)
     mid_est = F.adaptive_avg_pool2d(torch.clamp(y_h16, m0 - 0.12, m0 + 0.12), 1)
     day_keep = lin_ramp((mid_est - (56.0 / 255.0)) * (255.0 / 26.0))
-    act_h16 = g_gate_e * (1.0 - day_keep)
+
+    if ev_plate_guard:
+        # Global trusted scene RGB: separates true garage green floodlights (global G/R >= 1.79)
+        # from normal warm/neutral scenes carrying a large green NEV license plate (global G/R <= 1.29)
+        glob_rgb = F.adaptive_avg_pool2d(x_h16, 1) / (F.adaptive_avg_pool2d(w_h16, 1) + 1e-4)
+        rg, gg, bg = glob_rgb[:, 0:1], glob_rgb[:, 1:2], glob_rgb[:, 2:3]
+        glob_green_flood = lin_ramp((gg - 1.28 * rg - (2.5 / 255.0)) * (255.0 / 5.0))
+        # Also allow partial-frame 515 nm cyan-green charger floodlights (strong G/R > 1.55 AND B > R)
+        local_cyan_flood = (
+            lin_ramp((g_e - 1.55 * r_e - (4.0 / 255.0)) * (255.0 / 6.0))
+            * lin_ramp((b_e - r_e + (0.5 / 255.0)) * (255.0 / 3.0))
+        )
+        flood_gate = torch.maximum(glob_green_flood, local_cyan_flood)
+        act_h16 = g_gate_e * flood_gate * (1.0 - day_keep)
+    else:
+        act_h16 = g_gate_e * (1.0 - day_keep)
 
     target_e = (0.60 * r_e + 0.40 * b_e) + 0.05 * g_exc_e
     eps = 2.5 / 255.0
@@ -130,8 +154,9 @@ def compose_with_object_color_and_emitter_lock(
     x_wb_h2: torch.Tensor,
     act_h16: torch.Tensor,
     day_keep: torch.Tensor,
+    ev_plate_guard: bool = False,
 ) -> torch.Tensor:
-    """Restore small chromatic-object saturation (e.g. blue CN plates) & lock physical emitters / daytime."""
+    """Restore small chromatic-object saturation (blue & green CN plates) & lock physical emitters / daytime."""
     r_h2, g_h2, b_h2 = x_wb_h2[:, 0:1], x_wb_h2[:, 1:2], x_wb_h2[:, 2:3]
     b_dom_h2 = F.relu(b_h2 - torch.maximum(g_h2, r_h2) - (1.0 / 255.0))
     b_local_contrast = F.relu((b_h2 - r_h2) - box_pool(b_h2 - r_h2, 11))
@@ -139,8 +164,36 @@ def compose_with_object_color_and_emitter_lock(
     blue_plate_h2 = box_pool(torch.minimum(b_dom_h2, b_local_contrast * 1.5), 3) * (0.45 + 1.65 * act_h2)
     blue_delta_h2 = torch.clamp(blue_plate_h2, 0.0, 22.0 / 255.0)
     blue_rgb_h2 = torch.cat([-0.65 * blue_delta_h2, -0.25 * blue_delta_h2, 1.15 * blue_delta_h2], dim=1)
+    col_rgb_h2 = blue_rgb_h2
+
+    if ev_plate_guard:
+        # Localized mint/emerald-green CN NEV license-plate chroma retention (strictly zero-luma UV shift!)
+        # Triggers ONLY when scene is NOT under strong 515 nm green floodlight (`not_green_flood` high)
+        # AND pixels are true mint/grass-green (`G > max(R,B) + 4 DN`, `G-RB` above global env + 3.5 DN,
+        # `R >= B - 3 DN`, `Y >= 12 DN`). Zero effect on neutral roads or 515 nm cyan-green floodlights!
+        x_raw_h2 = F.avg_pool2d(x_raw, 2, 2)
+        rx, gx, bx = x_raw_h2[:, 0:1], x_raw_h2[:, 1:2], x_raw_h2[:, 2:3]
+        yx = 0.299 * rx + 0.587 * gx + 0.114 * bx
+        x_raw_h16 = F.avg_pool2d(x_raw_h2, 8, 8)
+        r_g = F.adaptive_avg_pool2d(x_raw_h16[:, 0:1], 1)
+        g_g = F.adaptive_avg_pool2d(x_raw_h16[:, 1:2], 1)
+        b_g = F.adaptive_avg_pool2d(x_raw_h16[:, 2:3], 1)
+        not_green_flood = 1.0 - lin_ramp((g_g - 1.32 * r_g - (2.5 / 255.0)) * (255.0 / 5.5))
+
+        g_dom = F.relu(gx - torch.maximum(rx, bx) - (4.0 / 255.0))
+        g_exc_glob = F.relu(g_g - 0.5 * (r_g + b_g))
+        g_above_env = F.relu((gx - 0.5 * (rx + bx)) - g_exc_glob - (3.5 / 255.0))
+        mint_hue = lin_ramp((rx - bx + (3.0 / 255.0)) * (255.0 / 4.5))
+        y_ok = lin_ramp((yx - (12.0 / 255.0)) * (255.0 / 8.0))
+        ev_raw = torch.minimum(g_dom, g_above_env * 1.4) * mint_hue * y_ok * not_green_flood
+        # Gentle zero-luma chroma reinforcement so dim distant & close-up NEV plates keep crisp emerald tint
+        ev_delta_h2 = torch.clamp(box_pool(ev_raw, 3) * 0.65, 0.0, 14.0 / 255.0)
+        # Exact BT.601 zero-luma: 0.299*(-1.0) + 0.587*(0.72) + 0.114*(-1.084561) == 0.0
+        ev_rgb_h2 = torch.cat([-1.00 * ev_delta_h2, 0.72 * ev_delta_h2, -1.084561 * ev_delta_h2], dim=1)
+        col_rgb_h2 = col_rgb_h2 + ev_rgb_h2
+
     rgb_col = torch.clamp(
-        rgb_net + F.interpolate(blue_rgb_h2, size=rgb_net.shape[-2:], mode="bilinear", align_corners=False),
+        rgb_net + F.interpolate(col_rgb_h2, size=rgb_net.shape[-2:], mode="bilinear", align_corners=False),
         0.0,
         1.0,
     )
@@ -173,9 +226,11 @@ class MobileIE6ChV1V262Color(nn.Module):
         c_uv: int = 16,
         c_head: int = 20,
         rep_scale: int = 4,
+        ev_plate_guard: bool = False,
     ):
         super().__init__()
         self.cfg = (arch_step, c1, c2, c3, c4, c_uv, c_head)
+        self.ev_plate_guard = ev_plate_guard
         self.core = MobileIE6ChV1Opt(arch_step, c1, c2, c3, c4, c_uv, c_head, rep_scale=rep_scale)
 
     def load_from_step4(self, ckpt_path: str) -> int:
@@ -185,13 +240,19 @@ class MobileIE6ChV1V262Color(nn.Module):
         return len(sd_src)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x_wb, y0_raw, x_wb_h2, act_h16, day_keep = trusted_luma_preserving_pre_wb(x)
+        x_wb, y0_raw, x_wb_h2, act_h16, day_keep = trusted_luma_preserving_pre_wb(
+            x, ev_plate_guard=self.ev_plate_guard
+        )
         rgb_net = self.core(x_wb)
-        return compose_with_object_color_and_emitter_lock(rgb_net, x, y0_raw, x_wb_h2, act_h16, day_keep)
+        return compose_with_object_color_and_emitter_lock(
+            rgb_net, x, y0_raw, x_wb_h2, act_h16, day_keep, ev_plate_guard=self.ev_plate_guard
+        )
 
     def slim(self) -> "MobileIE6ChV1V262ColorSlim":
         self.eval()
-        net_slim = MobileIE6ChV1V262ColorSlim(*self.cfg).to(next(self.parameters()).device)
+        net_slim = MobileIE6ChV1V262ColorSlim(
+            *self.cfg, ev_plate_guard=self.ev_plate_guard
+        ).to(next(self.parameters()).device)
         core_slim = self.core.slim()
         net_slim.core.load_state_dict(core_slim.state_dict(), strict=True)
         net_slim.eval()
@@ -210,15 +271,21 @@ class MobileIE6ChV1V262ColorSlim(nn.Module):
         c4: int = 44,
         c_uv: int = 16,
         c_head: int = 20,
+        ev_plate_guard: bool = False,
     ):
         super().__init__()
         self.cfg = (arch_step, c1, c2, c3, c4, c_uv, c_head)
+        self.ev_plate_guard = ev_plate_guard
         self.core = MobileIE6ChV1OptSlim(arch_step, c1, c2, c3, c4, c_uv, c_head)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x_wb, y0_raw, x_wb_h2, act_h16, day_keep = trusted_luma_preserving_pre_wb(x)
+        x_wb, y0_raw, x_wb_h2, act_h16, day_keep = trusted_luma_preserving_pre_wb(
+            x, ev_plate_guard=self.ev_plate_guard
+        )
         rgb_net = self.core(x_wb)
-        return compose_with_object_color_and_emitter_lock(rgb_net, x, y0_raw, x_wb_h2, act_h16, day_keep)
+        return compose_with_object_color_and_emitter_lock(
+            rgb_net, x, y0_raw, x_wb_h2, act_h16, day_keep, ev_plate_guard=self.ev_plate_guard
+        )
 
 
 if __name__ == "__main__":

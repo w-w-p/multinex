@@ -53,15 +53,23 @@ class MobileIE6ChV1V262ColorTurbo(nn.Module):
         c16: int = 48,
         rep_scale: int = 4,
         slim: bool = False,
+        ev_plate_guard: bool = False,
     ):
         super().__init__()
         self.cfg = (c2, c4, c8, c16)
         self.slim_mode = slim
+        self.ev_plate_guard = ev_plate_guard
         Conv3 = (lambda ic, oc: nn.Conv2d(ic, oc, 3, 1, 1)) if slim else (lambda ic, oc: MBRConv3(ic, oc, rep_scale=rep_scale))
         Conv1 = (lambda ic, oc: nn.Conv2d(ic, oc, 1, 1, 0)) if slim else (lambda ic, oc: MBRConv1(ic, oc, rep_scale=rep_scale))
 
         self.rgb_to_y = make_fixed_1x1([[0.299, 0.587, 0.114]])
         self.blue_proj = make_fixed_1x1([[-0.65], [-0.25], [1.15]])
+        if ev_plate_guard:
+            self.pick_r = make_fixed_1x1([[1.0, 0.0, 0.0]])
+            self.pick_g = make_fixed_1x1([[0.0, 1.0, 0.0]])
+            self.pick_b = make_fixed_1x1([[0.0, 0.0, 1.0]])
+            # Exact BT.601 zero-luma mint-green projection: 0.299*(-1.0) + 0.587*(0.72) + 0.114*(-1.084561) == 0
+            self.green_proj = make_fixed_1x1([[-1.00], [0.72], [-1.084561]])
 
         # H/2 (480x384): 3x3 stride-2 hardware-accelerated entry + local normalized chromaticity injection
         self.s2_down = nn.Conv2d(3, c2, kernel_size=3, stride=2, padding=1)
@@ -147,8 +155,11 @@ class MobileIE6ChV1V262ColorTurbo(nn.Module):
         d2_0 = F.relu(self.dec2_a(self.up2(F.interpolate(d4, size=e2.shape[-2:], mode="bilinear", align_corners=False)) + e2))
         d2 = F.relu(self.dec2_b(d2_0) + d2_0)
 
-        # Decoupled Luma + Chroma + Localized Blue-Plate Recovery + Sub-Pixel Detail
-        r_h2, g_h2, b_h2 = x_h2[:, 0:1], x_h2[:, 1:2], x_h2[:, 2:3]
+        # Decoupled Luma + Chroma + Localized Blue/Green CN Plate Recovery + Sub-Pixel Detail
+        if self.ev_plate_guard:
+            r_h2, g_h2, b_h2 = self.pick_r(x_h2), self.pick_g(x_h2), self.pick_b(x_h2)
+        else:
+            r_h2, g_h2, b_h2 = x_h2[:, 0:1], x_h2[:, 1:2], x_h2[:, 2:3]
         b_dom = F.relu(b_h2 - torch.maximum(r_h2, g_h2) - (1.0 / 255.0))
         b_mr = b_h2 - r_h2
         b_loc = F.relu(b_mr - F.avg_pool2d(b_mr, 11, 1, 5, count_include_pad=False))
@@ -160,6 +171,23 @@ class MobileIE6ChV1V262ColorTurbo(nn.Module):
 
         k_h2 = F.relu(self.head_slope(d2))
         bias_rgb_h2 = self.head_bias_rgb(d2) + self.blue_proj(blue_delta)
+        if self.ev_plate_guard:
+            r_glob = F.adaptive_avg_pool2d(F.avg_pool2d(self.pick_r(x_h16), 4, 4), 1)
+            g_glob = F.adaptive_avg_pool2d(F.avg_pool2d(self.pick_g(x_h16), 4, 4), 1)
+            b_glob = F.adaptive_avg_pool2d(F.avg_pool2d(self.pick_b(x_h16), 4, 4), 1)
+            not_green_flood = 1.0 - torch.clamp((g_glob - 1.32 * r_glob - (2.5 / 255.0)) * (255.0 / 5.5), 0.0, 1.0)
+            g_exc_glob = F.relu(g_glob - 0.5 * (r_glob + b_glob))
+            g_dom = F.relu(g_h2 - torch.maximum(r_h2, b_h2) - (4.0 / 255.0))
+            g_above_env = F.relu((g_h2 - 0.5 * (r_h2 + b_h2)) - g_exc_glob - (3.5 / 255.0))
+            mint_hue = torch.clamp((r_h2 - b_h2 + (3.0 / 255.0)) * (255.0 / 4.5), 0.0, 1.0)
+            y_ok = torch.clamp((y_h2 - (12.0 / 255.0)) * (255.0 / 8.0), 0.0, 1.0)
+            ev_raw = torch.minimum(g_dom, g_above_env * 1.4) * mint_hue * y_ok * not_green_flood
+            ev_green_delta = torch.clamp(
+                F.avg_pool2d(ev_raw, 3, 1, 1, count_include_pad=False) * 1.15,
+                0.0,
+                22.0 / 255.0,
+            )
+            bias_rgb_h2 = bias_rgb_h2 + self.green_proj(ev_green_delta)
         sub4_h2 = 0.16 * torch.tanh(self.head_subpix4(d2))
 
         k_1x = F.interpolate(k_h2, size=(h, w), mode="bilinear", align_corners=False)
@@ -175,7 +203,7 @@ class MobileIE6ChV1V262ColorTurbo(nn.Module):
 
     def slim(self) -> "MobileIE6ChV1V262ColorTurbo":
         self.eval()
-        net_slim = MobileIE6ChV1V262ColorTurbo(*self.cfg, slim=True).to(next(self.parameters()).device)
+        net_slim = MobileIE6ChV1V262ColorTurbo(*self.cfg, slim=True, ev_plate_guard=self.ev_plate_guard).to(next(self.parameters()).device)
         sd = net_slim.state_dict()
         for name, mod in self.named_modules():
             if isinstance(mod, (MBRConv3, MBRConv1)):

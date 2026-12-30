@@ -47,6 +47,7 @@ def main():
         type=str,
         default=os.path.join(MNX_ROOT, "experiments/mobileie_6ch_v1_opt_20261222/step5_v262color_avm_sa8255"),
     )
+    ap.add_argument("--ev_plate_guard", action="store_true")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -55,11 +56,11 @@ def main():
     torch.backends.cudnn.allow_tf32 = False
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
-    model_mb = MobileIE6ChV1V262Color().to(device).eval()
+    model_mb = MobileIE6ChV1V262Color(ev_plate_guard=args.ev_plate_guard).to(device).eval()
     n_mb = model_mb.load_from_step4(args.step4_mb_ckpt)
 
     ck_s4_slim = torch.load(args.step4_slim_ckpt, map_location="cpu", weights_only=True)
-    slim_net = MobileIE6ChV1V262ColorSlim(*ck_s4_slim["cfg"]).to(device).eval()
+    slim_net = MobileIE6ChV1V262ColorSlim(*ck_s4_slim["cfg"], ev_plate_guard=args.ev_plate_guard).to(device).eval()
     slim_net.core.load_state_dict(ck_s4_slim["params"], strict=True)
 
     with torch.no_grad():
@@ -70,11 +71,11 @@ def main():
     assert slim_diff < 1e-5 and not has_bn, f"Parity/BN check failed: diff={slim_diff}, has_bn={has_bn}"
 
     torch.save(
-        {"params": model_mb.state_dict(), "cfg": model_mb.cfg},
+        {"params": model_mb.state_dict(), "cfg": model_mb.cfg, "ev_plate_guard": args.ev_plate_guard},
         os.path.join(args.out_dir, "best_multibranch.pth"),
     )
     torch.save(
-        {"params": slim_net.state_dict(), "cfg": slim_net.cfg, "slim_diff": slim_diff},
+        {"params": slim_net.state_dict(), "cfg": slim_net.cfg, "slim_diff": slim_diff, "ev_plate_guard": args.ev_plate_guard},
         os.path.join(args.out_dir, "best_slim.pth"),
     )
 

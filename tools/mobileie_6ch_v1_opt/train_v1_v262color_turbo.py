@@ -58,9 +58,10 @@ from verify_v1_v262color import aggregate_et_metrics, infer_1to1, load_rgb, meas
 class FullAspectFisheyeDistillDataset(Dataset):
     """Full-aspect 5:4 (`480x384`) fisheye frames preserving circular vignette & H/16 ambient geometry."""
 
-    def __init__(self, max_syn_gt: int = 1200, seed: int = 2026):
+    def __init__(self, max_syn_gt: int = 1200, seed: int = 2026, ev_plate_guard: bool = False):
         self.seed = seed
         self.epoch = 0
+        self.ev_plate_guard = ev_plate_guard
         rng = np.random.default_rng(seed)
 
         # 1. Clean daytime fisheye GTs resized to 480x384 for on-the-fly Extreme Stage-4 degradation
@@ -166,10 +167,49 @@ class FullAspectFisheyeDistillDataset(Dataset):
             lq_f[py : py + ph, px : px + pw] = plate
             lq = nv12_quantize(lq_f)
 
+        # Inject realistic Chinese NEV green license plate (white-to-mint-green gradient + black characters)
+        # on 28% of dark frames (14% distant/mid anywhere + 14% close-up bottom-band own-car plate!)
+        if self.ev_plate_guard and rng.random() < 0.28 and lq.mean() < 60.0:
+            lq_f = lq.astype(np.float32)
+            if rng.random() < 0.50:
+                # Distant / mid-range other-car NEV green plate anywhere in the scene
+                ph = int(rng.integers(12, 26))
+                pw = int(rng.integers(28, 60))
+                py = int(rng.integers(80, 384 - ph - 50))
+                px = int(rng.integers(60, 480 - pw - 60))
+                n_chars = 6
+            else:
+                # Close-up own-car bottom-strip NEV green plate (matching rear #21 perspective!)
+                ph = int(rng.integers(40, 74))
+                pw = int(rng.integers(180, 360))
+                py = int(rng.integers(384 - ph - 8, 384 - ph + 1))
+                px = int(rng.integers(max(20, (480 - pw) // 2 - 40), min(460 - pw, (480 - pw) // 2 + 40) + 1))
+                n_chars = 7
+            base_g = float(rng.uniform(26.0, 56.0))
+            base_r = base_g * float(rng.uniform(0.62, 0.74))
+            base_b = base_r * float(rng.uniform(0.86, 1.00))  # R >= B mint/grass green
+            # Authentic CN NEV vertical gradient: top ~28% whitish -> bottom ~72% emerald/mint green
+            gy = np.linspace(0.0, 1.0, ph, dtype=np.float32)[:, None]
+            w_green = np.clip((gy - 0.15) / 0.55, 0.0, 1.0)
+            top_v = base_g * float(rng.uniform(0.72, 0.88))
+            plate = np.empty((ph, pw, 3), dtype=np.float32)
+            plate[..., 0] = top_v * (1.0 - w_green) + base_r * w_green
+            plate[..., 1] = top_v * (1.0 - w_green) + base_g * w_green
+            plate[..., 2] = top_v * (1.0 - w_green) + base_b * w_green
+            # Dark charcoal character strokes inside the plate
+            char_scale = float(rng.uniform(0.32, 0.52))
+            cw = max(2, pw // (n_chars * 2 + 1))
+            y0c, y1c = max(2, ph // 5), max(ph - 2, ph * 4 // 5)
+            for ci in range(n_chars):
+                cx0 = 3 + (ci * (pw - 6)) // n_chars
+                plate[y0c:y1c, cx0 : min(pw - 2, cx0 + cw), :] *= char_scale
+            lq_f[py : py + ph, px : px + pw] = plate
+            lq = nv12_quantize(lq_f)
+
         return torch.from_numpy(lq.transpose(2, 0, 1).astype(np.float32) / 255.0)
 
 
-def apply_green_charger_aug(lq: torch.Tensor) -> torch.Tensor:
+def apply_green_charger_aug(lq: torch.Tensor, ev_plate_guard: bool = False) -> torch.Tensor:
     """Inject realistic spatial 515nm green-cyan charger floodlight on ~42% of batch items."""
     b, _, h, w = lq.shape
     device = lq.device
@@ -181,13 +221,23 @@ def apply_green_charger_aug(lq: torch.Tensor) -> torch.Tensor:
     xx = torch.linspace(-1.0, 1.0, w, device=device).view(1, 1, 1, w)
     cx = torch.empty(b, 1, 1, 1, device=device).uniform_(-0.8, 0.8)
     cy = torch.empty(b, 1, 1, 1, device=device).uniform_(-0.7, 0.7)
-    sx = torch.empty(b, 1, 1, 1, device=device).uniform_(0.40, 1.15)
-    sy = torch.empty(b, 1, 1, 1, device=device).uniform_(0.40, 1.15)
-    spot = torch.exp(-0.5 * (((xx - cx) / sx) ** 2 + ((yy - cy) / sy) ** 2))
-
-    g_boost = torch.empty(b, 1, 1, 1, device=device).uniform_(0.25, 1.15) * spot
-    b_boost = g_boost * torch.empty(b, 1, 1, 1, device=device).uniform_(0.06, 0.26)
-    add_g = torch.empty(b, 1, 1, 1, device=device).uniform_(0.010, 0.055) * spot
+    if ev_plate_guard:
+        # Realistic wide-field 515 nm cyan-green charger floodlight (B > R, covers large scene area)
+        sx = torch.empty(b, 1, 1, 1, device=device).uniform_(0.65, 1.45)
+        sy = torch.empty(b, 1, 1, 1, device=device).uniform_(0.65, 1.45)
+        spot = torch.exp(-0.5 * (((xx - cx) / sx) ** 2 + ((yy - cy) / sy) ** 2))
+        g_boost = torch.empty(b, 1, 1, 1, device=device).uniform_(0.45, 1.35) * spot
+        b_boost = g_boost * torch.empty(b, 1, 1, 1, device=device).uniform_(0.22, 0.45)
+        add_g = torch.empty(b, 1, 1, 1, device=device).uniform_(0.018, 0.062) * spot
+        add_b = 0.35 * add_g
+    else:
+        sx = torch.empty(b, 1, 1, 1, device=device).uniform_(0.40, 1.15)
+        sy = torch.empty(b, 1, 1, 1, device=device).uniform_(0.40, 1.15)
+        spot = torch.exp(-0.5 * (((xx - cx) / sx) ** 2 + ((yy - cy) / sy) ** 2))
+        g_boost = torch.empty(b, 1, 1, 1, device=device).uniform_(0.25, 1.15) * spot
+        b_boost = g_boost * torch.empty(b, 1, 1, 1, device=device).uniform_(0.06, 0.26)
+        add_g = torch.empty(b, 1, 1, 1, device=device).uniform_(0.010, 0.055) * spot
+        add_b = 0.22 * add_g
 
     y0 = 0.299 * lq[:, 0:1] + 0.587 * lq[:, 1:2] + 0.114 * lq[:, 2:3]
     # Keep corner black mask (y0 < 1.2/255) untouched while flooding dark garage walls/pillars
@@ -196,7 +246,7 @@ def apply_green_charger_aug(lq: torch.Tensor) -> torch.Tensor:
 
     r_aug = lq[:, 0:1]
     g_aug = torch.clamp(lq[:, 1:2] * (1.0 + g_boost * dark_w) + add_g * dark_w, 0.0, 1.0)
-    b_aug = torch.clamp(lq[:, 2:3] * (1.0 + b_boost * dark_w) + 0.22 * add_g * dark_w, 0.0, 1.0)
+    b_aug = torch.clamp(lq[:, 2:3] * (1.0 + b_boost * dark_w) + add_b * dark_w, 0.0, 1.0)
     lq_green = torch.cat([r_aug, g_aug, b_aug], dim=1)
     return lq * (1.0 - do_aug) + lq_green * do_aug
 
@@ -259,7 +309,7 @@ def calibrate_bn_full960_and_slim(model: MobileIE6ChV1V262ColorTurbo, ds: FullAs
     n_use = min(len(pool_960), 96)
     for i in range(0, n_use - bs + 1, bs):
         arr = np.stack([pool_960[j].transpose(2, 0, 1) for j in range(i, i + bs)], axis=0).astype(np.float32) / 255.0
-        tx = apply_green_charger_aug(torch.from_numpy(arr).to(device))
+        tx = apply_green_charger_aug(torch.from_numpy(arr).to(device), ev_plate_guard=model.ev_plate_guard)
         _ = model(tx)
 
     for m in model.modules():
@@ -287,23 +337,29 @@ def run_blind_verification(net: nn.Module, teach_net: nn.Module, device: torch.d
 
     rows = []
     parity_psnrs = []
+    per_cam_abs_green = {}
     blue_plate_info = {}
+    ev_green_plate_info = {}
 
     if et96_root.is_dir():
         for cam in cams:
             cam_dir = et96_root / cam
             if not cam_dir.is_dir():
                 continue
+            cam_rows = []
             for p in sorted(cam_dir.glob("*.png")):
-                inp = load_rgb(p)
+                inp_raw = load_rgb(p)
+                inp = cv2.resize(inp_raw, (960, 768), interpolation=cv2.INTER_AREA) if inp_raw.shape[:2] != (768, 960) else inp_raw
                 pr = infer_1to1(net, inp, device)
                 tc = infer_1to1(teach_net, inp, device)
-                rows.append(measure_et_exact(inp, pr))
+                row = measure_et_exact(inp, pr)
+                rows.append(row)
+                cam_rows.append(row)
                 mse = float(np.mean((pr.astype(np.float32) - tc.astype(np.float32)) ** 2))
                 parity_psnrs.append(10.0 * math.log10(255.0 * 255.0 / max(mse, 1e-8)))
 
                 if cam == "left_video53" and "000004" in p.name:
-                    # Exact blue plate box [411, 366, 443, 380] from verification_report.json!
+                    # Exact blue plate box [411, 366, 443, 380] at 960x768!
                     tc_crop = tc[366:380, 411:443].astype(np.float32)
                     p_crop = pr[366:380, 411:443].astype(np.float32)
                     b_mask = (tc_crop[..., 2] - tc_crop[..., 0]) > 14.0
@@ -317,11 +373,31 @@ def run_blind_verification(net: nn.Module, teach_net: nn.Module, device: torch.d
                         "B_minus_G": round(bm - gm, 2),
                     }
 
+                if cam == "rear_video51" and "000021" in p.name:
+                    in_roi = inp[640:760, 120:840].astype(np.float32)
+                    g_mask = (in_roi[..., 1] - 0.5 * (in_roi[..., 0] + in_roi[..., 2]) > 8.0) & (
+                        0.299 * in_roi[..., 0] + 0.587 * in_roi[..., 1] + 0.114 * in_roi[..., 2] > 25.0
+                    )
+                    px = pr[640:760, 120:840].astype(np.float32)[g_mask]
+                    rd = pr[420:580, 280:680].astype(np.float32)
+                    rm, gm, bm = [float(v) for v in px.mean(axis=0)]
+                    ev_green_plate_info = {
+                        "R": round(rm, 2),
+                        "G": round(gm, 2),
+                        "B": round(bm, 2),
+                        "G_minus_RB": round(gm - 0.5 * (rm + bm), 2),
+                        "road_G_minus_RB": round(float((rd[..., 1] - 0.5 * (rd[..., 0] + rd[..., 2])).mean()), 2),
+                    }
+            if cam_rows:
+                per_cam_abs_green[cam] = round(float(np.mean([r["abs_green"] for r in cam_rows])), 3)
+
     et_agg = aggregate_et_metrics(rows) if rows else {}
     et_agg["num_verified_frames"] = len(rows)
+    et_agg["per_cam_abs_green"] = per_cam_abs_green
     et_agg["psnr_vs_teacher_96f_db"] = round(float(np.mean(parity_psnrs)), 2) if parity_psnrs else 0.0
     et_agg["min_psnr_vs_teacher_96f_db"] = round(float(np.min(parity_psnrs)), 2) if parity_psnrs else 0.0
     et_agg["blue_plate_left000004"] = blue_plate_info
+    et_agg["ev_green_plate_rear000021"] = ev_green_plate_info
 
     pos05_dir = Path(MNX_ROOT) / "datasets/avm_real_nv12_paired_20261203/paired_png"
     pos05_psnrs = []
@@ -355,6 +431,8 @@ def main():
     ap.add_argument("--batch_size", type=int, default=12)
     ap.add_argument("--lr", type=float, default=4e-4)
     ap.add_argument("--warm_start", action="store_true")
+    ap.add_argument("--ev_plate_guard", action="store_true")
+    ap.add_argument("--gpu", type=int, default=0)
     ap.add_argument("--num_workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=2026)
     args = ap.parse_args()
@@ -366,21 +444,24 @@ def main():
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
+        torch.cuda.set_device(args.gpu)
         torch.cuda.manual_seed_all(args.seed)
 
-    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
     ck_t = torch.load(args.teacher_ckpt, map_location="cpu", weights_only=True)
-    teacher = MobileIE6ChV1V262ColorSlim(*ck_t["cfg"]).to(device).eval()
+    teacher = MobileIE6ChV1V262ColorSlim(
+        *ck_t["cfg"], ev_plate_guard=ck_t.get("ev_plate_guard", args.ev_plate_guard)
+    ).to(device).eval()
     teacher.load_state_dict(ck_t["params"], strict=True)
     for p in teacher.parameters():
         p.requires_grad_(False)
 
-    ds = FullAspectFisheyeDistillDataset(max_syn_gt=1200, seed=args.seed)
+    ds = FullAspectFisheyeDistillDataset(max_syn_gt=1200, seed=args.seed, ev_plate_guard=args.ev_plate_guard)
     real_dev = AVMRealPos1To4CleanDataset(os.path.join(MNX_ROOT, "datasets/avm_real_nv12_paired_20261203"))
     dl = DataLoader(ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, pin_memory=True, drop_last=True)
 
-    student = MobileIE6ChV1V262ColorTurbo().to(device)
+    student = MobileIE6ChV1V262ColorTurbo(ev_plate_guard=args.ev_plate_guard).to(device)
     prev_mb = os.path.join(args.out_dir, "best_multibranch.pth")
     if args.warm_start and os.path.isfile(prev_mb):
         ck_prev = torch.load(prev_mb, map_location="cpu", weights_only=True)
@@ -407,7 +488,7 @@ def main():
         loss_acc = 0.0
         parts = {}
         for lq in dl:
-            lq_in = apply_green_charger_aug(lq.to(device, non_blocking=True))
+            lq_in = apply_green_charger_aug(lq.to(device, non_blocking=True), ev_plate_guard=args.ev_plate_guard)
             with torch.no_grad():
                 t_out = teacher(lq_in)
             opt.zero_grad(set_to_none=True)
@@ -453,8 +534,8 @@ def main():
 
     blind_metrics = run_blind_verification(slim_net, teacher, device)
 
-    torch.save({"params": student.state_dict(), "cfg": student.cfg}, os.path.join(args.out_dir, "best_multibranch.pth"))
-    torch.save({"params": slim_net.state_dict(), "cfg": slim_net.cfg, "slim_diff": slim_diff}, os.path.join(args.out_dir, "best_slim.pth"))
+    torch.save({"params": student.state_dict(), "cfg": student.cfg, "ev_plate_guard": args.ev_plate_guard}, os.path.join(args.out_dir, "best_multibranch.pth"))
+    torch.save({"params": slim_net.state_dict(), "cfg": slim_net.cfg, "slim_diff": slim_diff, "ev_plate_guard": args.ev_plate_guard}, os.path.join(args.out_dir, "best_slim.pth"))
     export_static_onnx(slim_net.cpu(), onnx_path, 768, 960)
 
     meta = {
